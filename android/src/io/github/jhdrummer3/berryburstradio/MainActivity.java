@@ -17,7 +17,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.accessibility.AccessibilityManager;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.inputmethod.EditorInfo;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
@@ -69,6 +69,30 @@ public final class MainActivity extends Activity implements Radio.Listener {
     content.setOrientation(LinearLayout.VERTICAL);
     root.addView(content, new LinearLayout.LayoutParams(-1, 0, 1f));
     setContentView(root);
+    // Testing aid, off unless turned on from a computer (adb shell setprop log.tag.BBRA11y DEBUG): logs what
+    // TalkBack focuses and announces, so screen reader use can be checked without listening.
+    if (android.util.Log.isLoggable("BBRA11y", android.util.Log.DEBUG)) {
+      root.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+        @Override public boolean onRequestSendAccessibilityEvent(ViewGroup host, View child,
+            android.view.accessibility.AccessibilityEvent e) {
+          int t = e.getEventType();
+          if (t == android.view.accessibility.AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUSED
+              || t == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT) {
+            View src = findSource(host, e);
+            AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain();
+            (src != null ? src : child).onInitializeAccessibilityNodeInfo(n);
+            String role = e.getClassName() == null ? "" : e.getClassName().toString().replaceAll(".*\\.", "");
+            String extra = (Build.VERSION.SDK_INT >= 28 && n.isHeading() ? " heading" : "")
+                + (n.isCheckable() ? (n.isChecked() ? " checked" : " not checked") : "")
+                + (src != null ? labelOf(src) : "");
+            android.util.Log.d("BBRA11y", (t == android.view.accessibility.AccessibilityEvent.TYPE_ANNOUNCEMENT
+                ? "ANNOUNCE " : "FOCUS " + role + extra + ": ") + e.getText()
+                + (e.getContentDescription() != null ? " desc=" + e.getContentDescription() : ""));
+          }
+          return super.onRequestSendAccessibilityEvent(host, child, e);
+        }
+      });
+    }
     if (Build.VERSION.SDK_INT >= 33
         && checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
       requestPermissions(new String[] {"android.permission.POST_NOTIFICATIONS"}, 1);
@@ -117,8 +141,10 @@ public final class MainActivity extends Activity implements Radio.Listener {
 
   // ---- announcements and status ----------------------------------------------------------------------
   @Override public void onAnnounce(String text) {
-    AccessibilityManager am = (AccessibilityManager) getSystemService(Context.ACCESSIBILITY_SERVICE);
-    if (am != null && am.isEnabled()) root.announceForAccessibility(text);
+    if (radio.talkBackOn()) {
+      root.announceForAccessibility(text);
+      if (android.util.Log.isLoggable("BBRA11y", android.util.Log.DEBUG)) android.util.Log.d("BBRA11y", "ANNOUNCE " + text);
+    }
   }
 
   @Override public void onStatus(JSONObject s) {
@@ -154,6 +180,31 @@ public final class MainActivity extends Activity implements Radio.Listener {
     }
   }
 
+  // The view an accessibility event came from (testing aid): the one under host with the same text and class.
+  private static View findSource(View v, android.view.accessibility.AccessibilityEvent e) {
+    if (v instanceof ViewGroup) {
+      ViewGroup g = (ViewGroup) v;
+      for (int i = 0; i < g.getChildCount(); ++i) {
+        View r = findSource(g.getChildAt(i), e);
+        if (r != null) return r;
+      }
+      return null;
+    }
+    if (!v.isAccessibilityFocused()) return null;
+    return v;
+  }
+
+  // The text of the label that names this control (testing aid), or "".
+  private static String labelOf(View v) {
+    if (v.getId() == View.NO_ID || !(v.getParent() instanceof ViewGroup)) return "";
+    ViewGroup p = (ViewGroup) v.getParent();
+    for (int i = 0; i < p.getChildCount(); ++i) {
+      View c = p.getChildAt(i);
+      if (c instanceof TextView && c.getLabelFor() == v.getId()) return " labelled by: " + ((TextView) c).getText();
+    }
+    return "";
+  }
+
   private static void setIfChanged(TextView t, String text) {
     if (t != null && !text.contentEquals(t.getText())) t.setText(text);
   }
@@ -179,10 +230,9 @@ public final class MainActivity extends Activity implements Radio.Listener {
       content.addView(l, new LinearLayout.LayoutParams(-1, -1));
     }
     setTitle(title);
-    l.getChildAt(0).post(() -> {
-      if (l.getChildAt(0) != null) l.getChildAt(0).sendAccessibilityEvent(
-          android.view.accessibility.AccessibilityEvent.TYPE_VIEW_FOCUSED);
-    });
+    View title0 = l.getChildAt(0);
+    title0.postDelayed(() -> title0.performAccessibilityAction(
+        android.view.accessibility.AccessibilityNodeInfo.ACTION_ACCESSIBILITY_FOCUS, null), 150);
     return l;
   }
 
@@ -193,6 +243,22 @@ public final class MainActivity extends Activity implements Radio.Listener {
     t.setTypeface(Typeface.DEFAULT_BOLD);
     t.setPadding(0, dp(12), 0, dp(6));
     if (Build.VERSION.SDK_INT >= 28) t.setAccessibilityHeading(true);
+    return t;
+  }
+
+  // A label TalkBack reads with the control after it (a drop-down list or a text box).
+  private void labelled(LinearLayout l, String text, View control) {
+    TextView t = label(text);
+    if (control.getId() == View.NO_ID) control.setId(View.generateViewId());
+    t.setLabelFor(control.getId());
+    l.addView(t);
+    l.addView(control);
+  }
+
+  // A label shown for sighted people only: the slider after it already says the same name to TalkBack.
+  private TextView silentLabel(String text) {
+    TextView t = label(text);
+    t.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     return t;
   }
 
@@ -278,7 +344,7 @@ public final class MainActivity extends Activity implements Radio.Listener {
     btnFavorite = button(l, "Add to Favorites", v -> radio.command(Native::toggleFavoriteCurrent));
     btnRecord = button(l, "Record", v -> radio.command(Native::toggleRecording));
     button(l, "What's Playing", v -> message("What's playing", Native.describeNowPlaying()));
-    l.addView(label("Volume"));
+    l.addView(silentLabel("Volume"));
     volume = new SeekBar(this);
     volume.setMax(100);
     volume.setContentDescription("Volume");
@@ -334,6 +400,9 @@ public final class MainActivity extends Activity implements Radio.Listener {
   }
 
   // ---- station lists ---------------------------------------------------------------------------------------
+  private interface Options { void open(int pos); }
+  private Options optionsFor;
+
   private final class StationAdapter extends ArrayAdapter<JSONObject> {
     StationAdapter(List<JSONObject> items) {
       super(MainActivity.this, android.R.layout.simple_list_item_1, items);
@@ -351,6 +420,19 @@ public final class MainActivity extends Activity implements Radio.Listener {
       t.setText(b.toString());
       t.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
       t.setPadding(dp(8), dp(10), dp(8), dp(10));
+      t.setAccessibilityDelegate(new View.AccessibilityDelegate() {
+        @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
+          super.onInitializeAccessibilityNodeInfo(host, info);
+          info.addAction(new AccessibilityNodeInfo.AccessibilityAction(R.id.action_station_options, "Station options"));
+        }
+        @Override public boolean performAccessibilityAction(View host, int action, Bundle args) {
+          if (action == R.id.action_station_options && optionsFor != null) {
+            optionsFor.open(pos);
+            return true;
+          }
+          return super.performAccessibilityAction(host, action, args);
+        }
+      });
       return t;
     }
   }
@@ -413,9 +495,12 @@ public final class MainActivity extends Activity implements Radio.Listener {
       JSONObject s = items.get(pos);
       radio.command(() -> Native.play(s.toString()));
     });
+    optionsFor = pos -> {
+      if (pos < items.size()) stationMenu(items.get(pos), pos, source, load[0]);
+    };
     list.setOnItemLongClickListener((p, v, pos, id) -> {
       if (pos >= items.size()) return false;
-      stationMenu(items.get(pos), pos, source, load[0]);
+      optionsFor.open(pos);
       return true;
     });
     load[0].run();
@@ -512,7 +597,6 @@ public final class MainActivity extends Activity implements Radio.Listener {
     LinearLayout l = page("Search", true);
     EditText name = new EditText(this);
     name.setHint("Station name");
-    name.setContentDescription("Station name");
     name.setSingleLine(true);
     name.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
     name.setText(lastSearch);
@@ -521,12 +605,11 @@ public final class MainActivity extends Activity implements Radio.Listener {
     hd.setText("HD Radio stations only");
     hd.setChecked(lastHd);
     l.addView(hd);
-    l.addView(label("Sort by"));
     String[] sortNames = {"Most popular", "Trending", "Most votes", "Name", "Recently changed", "Best sound quality"};
     String[] sortIds = {"popular", "trending", "votes", "name", "changed", "bitrate"};
     Spinner sort = spinner(sortNames, "Sort by");
     sort.setSelection(lastSort);
-    l.addView(sort);
+    labelled(l, "Sort by", sort);
     Runnable doSearch = () -> {
       lastSearch = name.getText().toString().trim();
       lastHd = hd.isChecked();
@@ -558,7 +641,8 @@ public final class MainActivity extends Activity implements Radio.Listener {
     ArrayAdapter<String> a = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, items);
     a.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
     s.setAdapter(a);
-    s.setContentDescription(description);
+    s.setId(View.generateViewId());
+    s.setPrompt(description);
     return s;
   }
 
@@ -589,10 +673,9 @@ public final class MainActivity extends Activity implements Radio.Listener {
       typeNames[i] = types.optJSONObject(i).optString("name");
       if (types.optJSONObject(i).optString("id").equals(cat)) typeSel = i;
     }
-    l.addView(label("Type of radio"));
     Spinner type = spinner(typeNames, "Type of radio");
     type.setSelection(typeSel);
-    l.addView(type);
+    labelled(l, "Type of radio", type);
     final String category = cat;
     onChoose(type, pos -> {
       String id = types.optJSONObject(pos).optString("id");
@@ -609,10 +692,9 @@ public final class MainActivity extends Activity implements Radio.Listener {
         brandNames[i] = brands.optString(i);
         if (brandNames[i].equals(cur.optString("brand"))) brandSel = i;
       }
-      l.addView(label("Brand"));
       Spinner brand = spinner(brandNames, "Brand");
       brand.setSelection(brandSel);
-      l.addView(brand);
+      labelled(l, "Brand", brand);
       onChoose(brand, pos -> {
         Native.selectBrand(category, brandNames[pos]);
         radio.tickNow();
@@ -626,10 +708,9 @@ public final class MainActivity extends Activity implements Radio.Listener {
           modelNames[i] = models.optJSONObject(i).optString("label");
           if (models.optJSONObject(i).optString("id").equals(cur.optString("id"))) modelSel = i;
         }
-        l.addView(label("Model"));
         Spinner model = spinner(modelNames, "Model");
         model.setSelection(modelSel);
-        l.addView(model);
+        labelled(l, "Model", model);
         onChoose(model, pos -> {
           Native.selectProfile(models.optJSONObject(pos).optString("id"));
           radio.tickNow();
@@ -656,10 +737,9 @@ public final class MainActivity extends Activity implements Radio.Listener {
     knob(l, knobs, "noise", "Static, less to more", -1, 1);
     knob(l, knobs, "drive", "Drive, clean to overdriven", -1, 1);
     if (cur.optBoolean("battery")) {
-      l.addView(label("Battery"));
       Spinner bat = spinner(new String[] {"Fresh", "Low", "Nearly dead"}, "Battery");
       bat.setSelection(knobs.optInt("battery"));
-      l.addView(bat);
+      labelled(l, "Battery", bat);
       onChoose(bat, pos -> {
         try {
           knobs.put("battery", pos);
@@ -675,7 +755,7 @@ public final class MainActivity extends Activity implements Radio.Listener {
   }
 
   private void knob(LinearLayout l, JSONObject knobs, String key, String name, double lo, double hi) {
-    l.addView(label(name));
+    l.addView(silentLabel(name));
     SeekBar s = new SeekBar(this);
     s.setMax(100);
     s.setContentDescription(name);
@@ -705,22 +785,24 @@ public final class MainActivity extends Activity implements Radio.Listener {
     l.addView(heading("When the app starts", 20));
     Spinner startup = spinner(new String[] {"Show a Resume button", "Play the last station"}, "When the app starts");
     startup.setSelection(s.optInt("startup"));
+    TextView startupHeading = (TextView) l.getChildAt(l.getChildCount() - 1);
+    startupHeading.setLabelFor(startup.getId());
     l.addView(startup);
     onChoose(startup, pos -> { put(s, "startup", pos); save.run(); });
 
     l.addView(heading("Announcements", 20));
     check(l, s, "announceTitles", "Announce song and show changes", save);
     check(l, s, "announceStatus", "Announce connecting and reconnecting", save);
+    check(l, s, "speakAloud", "Also speak announcements with the phone's voice when TalkBack is off", save);
 
     l.addView(heading("Playing", 20));
     check(l, s, "tuningSounds", "Tuning sounds between stations", save);
     check(l, s, "autoReconnect", "Reconnect by itself, and follow stations that move", save);
-    l.addView(label("Buffer (more is steadier, less starts sooner)"));
     int[] bufs = {1000, 2000, 3000, 5000, 8000, 12000};
     Spinner buf = spinner(new String[] {"1 second", "2 seconds", "3 seconds", "5 seconds", "8 seconds", "12 seconds"},
         "Buffer");
     buf.setSelection(indexOf(bufs, s.optInt("bufferMs", 3000), 2));
-    l.addView(buf);
+    labelled(l, "Buffer (more is steadier, less starts sooner)", buf);
     onChoose(buf, pos -> { put(s, "bufferMs", bufs[pos]); save.run(); });
 
     l.addView(heading("Station lists", 20));
@@ -728,13 +810,11 @@ public final class MainActivity extends Activity implements Radio.Listener {
     check(l, s, "playableOnly", "Hide stations this app can't play", save);
     check(l, s, "checkFavoritesAtStart", "Check favorites for moved stations at start", save);
     check(l, s, "scanInternetStreams", "Update the Internet Radio list once a day", save);
-    l.addView(label("Home country (two letters, like US; empty means this phone's region)"));
     EditText country = new EditText(this);
     country.setSingleLine(true);
-    country.setContentDescription("Home country, two letters");
     country.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
     country.setText(s.optString("homeCountry"));
-    l.addView(country);
+    labelled(l, "Home country (two letters, like US; empty means this phone's region)", country);
     button(l, "Save Home Country", v -> {
       String c = country.getText().toString().trim().toUpperCase();
       if (!c.isEmpty() && c.length() != 2) {
@@ -754,23 +834,20 @@ public final class MainActivity extends Activity implements Radio.Listener {
     });
 
     l.addView(heading("Recording", 20));
-    l.addView(label("Record"));
     Spinner what = spinner(new String[] {"What you hear", "The station without the radio sound",
         "The stream as the station sends it"}, "Record");
     what.setSelection(s.optInt("recordWhat"));
-    l.addView(what);
+    labelled(l, "Record", what);
     onChoose(what, pos -> { put(s, "recordWhat", pos); save.run(); });
-    l.addView(label("File type"));
     Spinner fmt = spinner(new String[] {"AAC (m4a), small files", "FLAC, full quality", "WAV, full quality"},
         "File type");
     fmt.setSelection(s.optInt("recordFormat"));
-    l.addView(fmt);
+    labelled(l, "File type", fmt);
     onChoose(fmt, pos -> { put(s, "recordFormat", pos); save.run(); });
-    l.addView(label("AAC quality"));
     int[] kbps = {96, 128, 160, 192};
     Spinner q = spinner(new String[] {"96 kbps", "128 kbps", "160 kbps", "192 kbps"}, "AAC quality");
     q.setSelection(indexOf(kbps, s.optInt("recordKbps", 192), 3));
-    l.addView(q);
+    labelled(l, "AAC quality", q);
     onChoose(q, pos -> { put(s, "recordKbps", kbps[pos]); save.run(); });
     check(l, s, "recordSplitBySong", "A file for each song", save);
     check(l, s, "recordKeepGoing", "Keep recording after changing stations", save);
@@ -808,12 +885,10 @@ public final class MainActivity extends Activity implements Radio.Listener {
     l.setPadding(dp(16), dp(8), dp(16), 0);
     EditText url = new EditText(this);
     url.setHint("Stream address, like https://...");
-    url.setContentDescription("Stream address");
     url.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
     l.addView(url);
     EditText name = new EditText(this);
     name.setHint("Name (optional)");
-    name.setContentDescription("Station name, optional");
     l.addView(name);
     new AlertDialog.Builder(this).setTitle("Add a station by its address").setView(l)
         .setPositiveButton("Check", (d, w) -> {
@@ -833,7 +908,7 @@ public final class MainActivity extends Activity implements Radio.Listener {
                   .setNegativeButton("Cancel", null).show();
             }
           };
-          onAnnounce("Checking the address.");
+          if (radio.talkBackOn()) onAnnounce("Checking the address.");
           Native.checkAddress(url.getText().toString().trim(), name.getText().toString().trim());
         })
         .setNegativeButton("Cancel", null).show();

@@ -15,6 +15,8 @@ import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.tts.TextToSpeech;
+import android.view.accessibility.AccessibilityManager;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
@@ -34,6 +36,8 @@ final class Radio {
   private final AudioManager audio;
   private AudioFocusRequest focusRequest;
   private boolean haveFocus, pausedForFocus, serviceOn;
+  private TextToSpeech tts;
+  private boolean ttsReady;
   String startError = "";
   JSONObject last = new JSONObject();
 
@@ -91,7 +95,18 @@ final class Radio {
     } catch (Exception e) {
       last = new JSONObject();
     }
-    for (String s : say) for (Listener l : new ArrayList<>(listeners)) l.onAnnounce(s);
+    if (say.length > 0) {
+      // TalkBack on and a screen open: TalkBack says it. Otherwise, with "Also speak announcements" on, the
+      // phone's own voice says it (also with the screen off).
+      boolean talkBack = talkBackOn();
+      for (String s : say) {
+        if (talkBack && !listeners.isEmpty()) {
+          for (Listener l : new ArrayList<>(listeners)) l.onAnnounce(s);
+        } else if (speakAloud()) {
+          speak(s);
+        }
+      }
+    }
     for (Listener l : new ArrayList<>(listeners)) l.onStatus(last);
     boolean active = last.optBoolean("active");
     if (active) {
@@ -114,6 +129,30 @@ final class Radio {
       serviceOn = false;
       RadioService.finish();
     }
+  }
+
+  boolean talkBackOn() {
+    AccessibilityManager am = (AccessibilityManager) app.getSystemService(Context.ACCESSIBILITY_SERVICE);
+    return am != null && am.isEnabled() && am.isTouchExplorationEnabled();
+  }
+
+  private boolean speakAloud() {
+    try {
+      return new JSONObject(Native.settings()).optBoolean("speakAloud");
+    } catch (Exception e) {
+      return false;
+    }
+  }
+
+  void speak(String text) {
+    if (tts == null) {
+      tts = new TextToSpeech(app, status -> {
+        ttsReady = status == TextToSpeech.SUCCESS;
+        if (ttsReady) tts.speak(text, TextToSpeech.QUEUE_ADD, null, "bbr");
+      });
+      return;
+    }
+    if (ttsReady) tts.speak(text, TextToSpeech.QUEUE_ADD, null, "bbr");
   }
 
   private final AudioManager.OnAudioFocusChangeListener focusListener = change -> {

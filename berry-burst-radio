@@ -1,0 +1,17 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Starts Berry Burst Radio from this folder (the Linux download from GitHub). The first time, it runs
+# scripts/build-linux.sh, which installs what is needed, builds the app and adds it to the menu.
+HERE=$(cd "$(dirname "$0")" && pwd)
+for c in "${XDG_DATA_HOME:-$HOME/.local/share}/berry-burst-radio-program/berry-burst-radio" \
+         "$HOME/.nix-profile/bin/berry-burst-radio"; do
+  [ -x "$c" ] && exec "$c" "$@"
+done
+if [ -z "${BBR_STARTER_RAN:-}" ]; then
+  BBR_STARTER_RAN=1; export BBR_STARTER_RAN
+  echo "Berry Burst Radio isn't installed yet. Running the Linux installer."
+  bash "$HERE/scripts/build-linux.sh" || exit 1
+  exec "$0" "$@"
+fi
+echo "Berry Burst Radio could not start. Run: bash \"$HERE/scripts/build-linux.sh\"" >&2
+exit 1

@@ -151,3 +151,12 @@ Needs Nix. `cd android && nix-shell sdk.nix --run ./build.sh` builds `android/bu
 arm64, 32-bit ARM and x86_64 phones. The signing key is kept outside the repository
 (`~/.local/share/android-keys/berryburstradio.keystore`, made on the first build); keep it, because updates must be
 signed with the same key.
+
+## Installing on Linux, and building the Windows version on Linux
+
+- `bash scripts/build-linux.sh` installs Berry Burst Radio for your user with a menu entry: with Nix on Sona and
+  NixOS, else with the packages of Arch, Debian, Ubuntu or Fedora (it uses sudo only when something is missing).
+  The release page also has `BerryBurstRadio-Linux-Installer.sh`, which downloads the newest Linux release and does
+  the same, and `BerryBurstRadio-Linux.tar.gz`, whose `berry-burst-radio` starter installs and runs it.
+- `bash scripts/make-release-files.sh` makes both Linux release files in `dist/`.
+- `bash scripts/build-windows.sh` cross-compiles the Windows version with Nix: `dist/BerryBurstRadio-Windows.zip`.

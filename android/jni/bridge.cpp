@@ -115,6 +115,7 @@ Json settingsJson(const Settings& s) {
   j.set("recordKbps", s.recordKbps);
   j.set("recordKeepGoing", s.recordKeepGoing);
   j.set("recordSplitBySong", s.recordSplitBySong);
+  j.set("speakAloud", s.speakAloud);
   return j;
 }
 
@@ -139,6 +140,7 @@ void settingsFrom(const Json& j, Settings& s) {
   s.recordKbps = (k == 96 || k == 128 || k == 160 || k == 192) ? k : 192;
   s.recordKeepGoing = j["recordKeepGoing"].boolean(s.recordKeepGoing);
   s.recordSplitBySong = j["recordSplitBySong"].boolean(s.recordSplitBySong);
+  s.speakAloud = j["speakAloud"].boolean(s.speakAloud);
 }
 
 Json adjJson(const Adjustments& a) {
