@@ -1,4 +1,4 @@
-Berry Burst Radio for Linux, version 1.0.0
+Berry Burst Radio for Linux, version 1.0.1
 
 Berry Burst Radio plays live radio stations from all over the world, and can make any station sound like a real radio.
 

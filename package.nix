@@ -6,7 +6,7 @@
 
 stdenv.mkDerivation {
   pname = "berry-burst-radio";
-  version = "1.0.0";
+  version = "1.0.1";
   src = lib.cleanSourceWith {
     src = ./.;
     filter = path: type:

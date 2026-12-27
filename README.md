@@ -20,7 +20,7 @@ The design, the keys and the accessibility rules are in `docs/DESIGN.md`. Access
 control is a standard native control with a spoken name, and everything works from the keyboard with
 VoiceOver and TurnOver on Mac and NVDA, JAWS and Narrator on Windows.
 
-Version 1.0.0, 11 December 2026.
+Version 1.0.1, 27 December 2026.
 
 ## Building on a Mac (how it is made now)
 

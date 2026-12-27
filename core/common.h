@@ -16,8 +16,8 @@
 namespace wd {
 
 constexpr const char* kAppName = "Berry Burst Radio";
-constexpr const char* kAppVersion = "1.0.0";
-std::string userAgent();  // "BerryBurstRadio/1.0.0 (Mac)" or "(Windows)"
+constexpr const char* kAppVersion = "1.0.1";
+std::string userAgent();  // "BerryBurstRadio/1.0.1 (Mac)" or "(Windows)"
 
 // ---- strings ----
 std::string trim(const std::string& s);
